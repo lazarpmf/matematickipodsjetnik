@@ -7,7 +7,11 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
   try {
-    return await taskListResponse(await isRequestAdmin(request));
+    const header = request.headers.get('authorization') ?? '';
+    const accessToken = header.toLowerCase().startsWith('bearer ')
+      ? header.slice(7).trim()
+      : undefined;
+    return await taskListResponse(await isRequestAdmin(request), accessToken);
   } catch (error) {
     console.error('Failed to list tasks:', error);
     return Response.json({ message: 'Zadaci trenutno nisu dostupni.' }, { status: 500 });

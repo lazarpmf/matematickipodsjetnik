@@ -11,7 +11,7 @@ export async function isRequestAdmin(request: Request): Promise<boolean> {
     const {
       data: { user },
       error: authError,
-    } = await supabase.auth.getUser();
+    } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return false;
 
     const { data, error } = await supabase

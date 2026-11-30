@@ -38,8 +38,11 @@ export type TaskUpdate = {
   size?: number;
 };
 
-function onNetlify(): boolean {
-  return process.env.NETLIFY === 'true';
+function useBlobs(): boolean {
+  if (process.env.TASKS_DIR) return false;
+  if (process.env.NETLIFY === 'true' || process.env.NETLIFY_BLOBS_CONTEXT) return true;
+  const context = (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext;
+  return typeof context === 'string' && context.length > 0;
 }
 
 function localDir(): string {
@@ -111,7 +114,7 @@ function parseTask(value: unknown): TaskMeta | null {
 }
 
 export async function readTasks(): Promise<TaskMeta[]> {
-  if (onNetlify()) {
+  if (useBlobs()) {
     const raw = await getStore(STORE_NAME, { consistency: 'strong' }).get(META_KEY, {
       type: 'text',
       consistency: 'strong',
@@ -129,7 +132,7 @@ export async function readTasks(): Promise<TaskMeta[]> {
 
 export async function readTaskFile(id: string): Promise<Uint8Array | null> {
   if (!isTaskId(id)) return null;
-  if (onNetlify()) {
+  if (useBlobs()) {
     const data = await getStore(STORE_NAME, { consistency: 'strong' }).get(fileKey(id), {
       type: 'arrayBuffer',
       consistency: 'strong',
@@ -158,6 +161,9 @@ export async function createTask(input: TaskInput): Promise<TaskMeta> {
       throw new Error('Dostignut je najveći broj zadataka.');
     }
     if (codeTaken(tasks, codeKey)) throw new Error('Taj kod već postoji.');
+    if (tasks.some((task) => task.pdfPath === pdfPath)) {
+      throw new Error('Taj PDF je već dodat.');
+    }
 
     const now = Date.now();
     const task: TaskMeta = {
@@ -231,7 +237,7 @@ function requireSize(size: number): number {
 
 async function writeMeta(tasks: TaskMeta[]): Promise<void> {
   const body = JSON.stringify(sortTasks(tasks));
-  if (onNetlify()) {
+  if (useBlobs()) {
     await getStore(STORE_NAME, { consistency: 'strong' }).set(META_KEY, body);
     return;
   }
@@ -243,7 +249,7 @@ async function writeMeta(tasks: TaskMeta[]): Promise<void> {
 }
 
 async function writePdf(id: string, bytes: Uint8Array): Promise<void> {
-  if (onNetlify()) {
+  if (useBlobs()) {
     const body = bytes.buffer.slice(
       bytes.byteOffset,
       bytes.byteOffset + bytes.byteLength,
@@ -259,7 +265,7 @@ async function writePdf(id: string, bytes: Uint8Array): Promise<void> {
 }
 
 async function removePdf(id: string): Promise<void> {
-  if (onNetlify()) {
+  if (useBlobs()) {
     await getStore(STORE_NAME, { consistency: 'strong' }).delete(fileKey(id));
     return;
   }

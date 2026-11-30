@@ -1,4 +1,5 @@
-import { findTaskByCode, isTaskId, publicTaskList, sortTasks, type TaskMeta } from './taskRules';
+import { createClient } from '@/lib/supabaseServer';
+import { findTaskByCode, isTaskId, isTaskPdfPath, publicTaskList, sortTasks, type TaskMeta } from './taskRules';
 import { readTaskFile, readTasks } from './taskStore';
 
 const WRONG_CODE = 'Pogrešan kod. Pokušaj ponovo.';
@@ -13,15 +14,55 @@ export function adminTaskList(tasks: TaskMeta[]) {
     size: task.size,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
+    pdfPath: task.pdfPath,
+    incomplete: false,
   }));
 }
 
-export async function taskListResponse(isAdmin: boolean): Promise<Response> {
+export async function taskListResponse(
+  isAdmin: boolean,
+  accessToken?: string,
+): Promise<Response> {
   const tasks = await readTasks();
   if (!isAdmin) {
     return Response.json({ admin: false, tasks: publicTaskList(tasks) });
   }
-  return Response.json({ admin: true, tasks: adminTaskList(tasks) });
+  const incomplete = await unfinishedTasks(tasks, accessToken);
+  return Response.json({
+    admin: true,
+    tasks: [...incomplete, ...adminTaskList(tasks)],
+  });
+}
+
+async function unfinishedTasks(tasks: TaskMeta[], accessToken?: string) {
+  if (!accessToken) return [];
+  const known = new Set(tasks.map((task) => task.pdfPath).filter(Boolean));
+  const supabase = await createClient(accessToken);
+  const { data, error } = await supabase.storage.from('lesson_pdfs').list('tasks', {
+    limit: 100,
+  });
+  if (error || !data) return [];
+
+  return data.flatMap((file) => {
+    const pdfPath = `tasks/${file.name}`;
+    if (!isTaskPdfPath(pdfPath) || known.has(pdfPath)) return [];
+    const id = file.name.replace(/\.pdf$/i, '');
+    const size = file.metadata?.size;
+    return [
+      {
+        id,
+        title: 'Nedovršen zadatak',
+        code: '',
+        isPublic: false,
+        filename: file.name,
+        size: typeof size === 'number' ? size : 0,
+        createdAt: Date.parse(file.created_at || '') || 0,
+        updatedAt: Date.parse(file.updated_at || '') || 0,
+        pdfPath,
+        incomplete: true,
+      },
+    ];
+  });
 }
 
 export async function openTaskResponse(code: string): Promise<Response> {

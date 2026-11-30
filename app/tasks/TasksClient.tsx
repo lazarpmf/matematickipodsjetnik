@@ -17,6 +17,9 @@ type TaskRow = {
   code?: string;
   isPublic?: boolean;
   filename?: string;
+  pdfPath?: string;
+  size?: number;
+  incomplete?: boolean;
 };
 
 type Notice = { message: string; type: 'success' | 'error' | 'warning' };
@@ -47,6 +50,8 @@ export default function TasksClient() {
   const [formError, setFormError] = useState('');
   const [deleting, setDeleting] = useState<TaskRow | null>(null);
   const [fileKey, setFileKey] = useState(0);
+  const [keptPdfPath, setKeptPdfPath] = useState<string | null>(null);
+  const [keptSize, setKeptSize] = useState(0);
 
   const loadTasks = useCallback(async () => {
     const headers = await authHeaders();
@@ -161,12 +166,28 @@ export default function TasksClient() {
     setTaskCode('');
     setIsPublic(false);
     setFile(null);
+    setKeptPdfPath(null);
+    setKeptSize(0);
+    setFileKey((value) => value + 1);
+    setFormError('');
+  }
+
+  function beginFinish(task: TaskRow) {
+    setEditing(null);
+    setKeptPdfPath(task.pdfPath ?? null);
+    setKeptSize(task.size || 1);
+    setTitle('');
+    setTaskCode('');
+    setIsPublic(false);
+    setFile(null);
     setFileKey((value) => value + 1);
     setFormError('');
   }
 
   function beginEdit(task: TaskRow) {
     setEditing(task);
+    setKeptPdfPath(null);
+    setKeptSize(0);
     setTitle(task.title);
     setTaskCode(task.code ?? '');
     setIsPublic(Boolean(task.isPublic));
@@ -182,7 +203,7 @@ export default function TasksClient() {
       setFormError('PDF može imati najviše 20 MB.');
       return;
     }
-    if (!editing && !file) {
+    if (!editing && !file && !keptPdfPath) {
       setFormError('PDF je obavezan.');
       return;
     }
@@ -209,8 +230,12 @@ export default function TasksClient() {
   }
 
   async function createNew(headers: Record<string, string>) {
-    if (!file) throw new Error('PDF je obavezan.');
-    const uploaded = await uploadTaskPdf(file);
+    const uploaded = file
+      ? await uploadTaskPdf(file)
+      : keptPdfPath
+        ? { pdfPath: keptPdfPath, filename: 'zadatak.pdf', size: keptSize || 1 }
+        : null;
+    if (!uploaded) throw new Error('PDF je obavezan.');
     const response = await fetch('/api/tasks', {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
@@ -373,8 +398,8 @@ export default function TasksClient() {
         {isAdminUser && (
           <section className="mt-10 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
             <div className="mb-4 flex items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold text-gray-900">
-                {editing ? 'Izmjena zadatka' : 'Novi zadatak'}
+                <h2 className="text-lg font-semibold text-gray-900">
+                {editing ? 'Izmjena zadatka' : keptPdfPath ? 'Dovrši zadatak' : 'Novi zadatak'}
               </h2>
               <button
                 type="button"
@@ -423,9 +448,11 @@ export default function TasksClient() {
                   className="block w-full text-sm text-gray-700"
                 />
                   <p className="mt-1 text-xs text-gray-500">
-                    {editing
-                      ? 'Ako ne izabereš novi PDF, ostaje postojeći. Najviše 20 MB.'
-                      : 'Pravi PDF, najviše 20 MB. Slika sa telefona ne može.'}
+                    {keptPdfPath
+                      ? 'PDF je već učitan. Unesi naslov i kod, pa sačuvaj.'
+                      : editing
+                        ? 'Ako ne izabereš novi PDF, ostaje postojeći. Najviše 20 MB.'
+                        : 'Pravi PDF, najviše 20 MB. Slika sa telefona ne može.'}
                   </p>
               </div>
               {formError && <p className="text-sm text-red-600">{formError}</p>}
@@ -436,7 +463,7 @@ export default function TasksClient() {
                   </button>
                 )}
                 <button type="submit" disabled={saving} className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
-                  {saving ? 'Čuvam…' : editing ? 'Sačuvaj' : 'Dodaj zadatak'}
+                  {saving ? 'Čuvam…' : editing || keptPdfPath ? 'Sačuvaj' : 'Dodaj zadatak'}
                 </button>
               </div>
             </form>
@@ -450,21 +477,33 @@ export default function TasksClient() {
                   <div>
                     <p className="font-medium text-gray-900">{task.title}</p>
                     <p className="mt-1 text-sm text-gray-600">
-                      Kod: <span className="font-medium text-gray-900">{task.code}</span>
-                      {' · '}
-                      {task.isPublic ? 'Javno' : 'Samo uz kod'}
+                      {task.incomplete
+                        ? 'PDF je učitan, ali naslov i kod nisu sačuvani.'
+                        : <>
+                            Kod: <span className="font-medium text-gray-900">{task.code}</span>
+                            {' · '}
+                            {task.isPublic ? 'Javno' : 'Samo uz kod'}
+                          </>}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => togglePublic(task)} className="rounded border border-gray-300 px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">
-                      {task.isPublic ? 'Sakrij' : 'Učini javnim'}
-                    </button>
-                    <button type="button" onClick={() => beginEdit(task)} className="rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700">
-                      Promijeni
-                    </button>
-                    <button type="button" onClick={() => setDeleting(task)} className="rounded bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-700">
-                      Obriši
-                    </button>
+                    {task.incomplete ? (
+                      <button type="button" onClick={() => beginFinish(task)} className="rounded bg-amber-500 px-3 py-1 text-xs font-medium text-white hover:bg-amber-600">
+                        Dovrši
+                      </button>
+                    ) : (
+                      <>
+                        <button type="button" onClick={() => togglePublic(task)} className="rounded border border-gray-300 px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">
+                          {task.isPublic ? 'Sakrij' : 'Učini javnim'}
+                        </button>
+                        <button type="button" onClick={() => beginEdit(task)} className="rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700">
+                          Promijeni
+                        </button>
+                        <button type="button" onClick={() => setDeleting(task)} className="rounded bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-700">
+                          Obriši
+                        </button>
+                      </>
+                    )}
                   </div>
                 </li>
               ))}
