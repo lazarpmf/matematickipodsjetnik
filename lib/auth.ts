@@ -1,7 +1,6 @@
 
 
 import { supabase } from './supabaseClient';
-import type { UserRole } from './types';
 
 export async function signIn(email: string, password: string) {
   const { data, error } = await supabase.auth.signInWithPassword({
