@@ -42,10 +42,26 @@ export async function publicFileResponse(id: string): Promise<Response> {
   if (!task?.isPublic) {
     return Response.json({ message: 'Zadatak nije pronađen.' }, { status: 404 });
   }
+  if (task.pdfPath) {
+    return Response.redirect(taskPdfUrl(task.pdfPath), 302);
+  }
   return pdfResponse(task);
 }
 
+export function taskPdfUrl(pdfPath: string): string {
+  const base = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '');
+  const encoded = pdfPath.split('/').map(encodeURIComponent).join('/');
+  return `${base}/storage/v1/object/public/lesson_pdfs/${encoded}`;
+}
+
 async function pdfResponse(task: TaskMeta): Promise<Response> {
+  if (task.pdfPath) {
+    return Response.json({
+      id: task.id,
+      title: task.title,
+      url: taskPdfUrl(task.pdfPath),
+    });
+  }
   const bytes = await readTaskFile(task.id);
   if (!bytes) {
     return Response.json({ message: 'PDF nije pronađen.' }, { status: 404 });

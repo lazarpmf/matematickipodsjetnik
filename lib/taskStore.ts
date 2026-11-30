@@ -4,8 +4,8 @@ import path from 'node:path';
 import { getStore } from '@netlify/blobs';
 import {
   codeTaken,
-  isPdf,
   isTaskId,
+  isTaskPdfPath,
   MAX_TASK_BYTES,
   MAX_TASKS,
   pdfFilename,
@@ -24,16 +24,18 @@ export type TaskInput = {
   title: string;
   code: string;
   isPublic: boolean;
-  bytes: Uint8Array;
+  pdfPath: string;
   filename: string;
+  size: number;
 };
 
 export type TaskUpdate = {
   title: string;
   code: string;
   isPublic: boolean;
-  bytes?: Uint8Array;
+  pdfPath?: string;
   filename?: string;
+  size?: number;
 };
 
 function onNetlify(): boolean {
@@ -85,6 +87,7 @@ function parseTask(value: unknown): TaskMeta | null {
   if (typeof item.title !== 'string' || typeof item.code !== 'string') return null;
   if (typeof item.codeKey !== 'string' || typeof item.filename !== 'string') return null;
   if (typeof item.isPublic !== 'boolean') return null;
+  if (item.pdfPath !== undefined && !isTaskPdfPath(item.pdfPath)) return null;
   const size = item.size;
   const createdAt = item.createdAt;
   const updatedAt = item.updatedAt;
@@ -103,6 +106,7 @@ function parseTask(value: unknown): TaskMeta | null {
     size,
     createdAt,
     updatedAt,
+    pdfPath: item.pdfPath,
   };
 }
 
@@ -142,9 +146,11 @@ export async function readTaskFile(id: string): Promise<Uint8Array | null> {
 }
 
 export async function createTask(input: TaskInput): Promise<TaskMeta> {
-  const prepared = prepareFile(input.bytes, input.filename);
   const title = validateTitle(input.title);
   const { code, codeKey } = validateCode(input.code);
+  const pdfPath = requirePdfPath(input.pdfPath);
+  const size = requireSize(input.size);
+  const filename = pdfFilename(input.filename);
 
   return exclusive(async () => {
     const tasks = await readTasks();
@@ -160,18 +166,13 @@ export async function createTask(input: TaskInput): Promise<TaskMeta> {
       code,
       codeKey,
       isPublic: input.isPublic,
-      filename: prepared.filename,
-      size: prepared.bytes.byteLength,
+      filename,
+      size,
       createdAt: now,
       updatedAt: now,
+      pdfPath,
     };
-    await writePdf(task.id, prepared.bytes);
-    try {
-      await writeMeta([task, ...tasks]);
-    } catch (error) {
-      await removePdf(task.id);
-      throw error;
-    }
+    await writeMeta([task, ...tasks]);
     return task;
   });
 }
@@ -180,9 +181,8 @@ export async function updateTask(id: string, input: TaskUpdate): Promise<TaskMet
   if (!isTaskId(id)) throw new Error('Zadatak nije pronađen.');
   const title = validateTitle(input.title);
   const { code, codeKey } = validateCode(input.code);
-  const replacement = input.bytes
-    ? prepareFile(input.bytes, input.filename || 'zadatak.pdf')
-    : null;
+  const pdfPath = input.pdfPath ? requirePdfPath(input.pdfPath) : undefined;
+  const size = input.size === undefined ? undefined : requireSize(input.size);
 
   return exclusive(async () => {
     const tasks = await readTasks();
@@ -190,54 +190,43 @@ export async function updateTask(id: string, input: TaskUpdate): Promise<TaskMet
     if (!current) throw new Error('Zadatak nije pronađen.');
     if (codeTaken(tasks, codeKey, id)) throw new Error('Taj kod već postoji.');
 
-    const previous = replacement ? await readTaskFile(id) : null;
-    if (replacement) await writePdf(id, replacement.bytes);
-
     const next: TaskMeta = {
       ...current,
       title,
       code,
       codeKey,
       isPublic: input.isPublic,
-      filename: replacement?.filename ?? current.filename,
-      size: replacement?.bytes.byteLength ?? current.size,
+      filename: input.filename ? pdfFilename(input.filename) : current.filename,
+      size: size ?? current.size,
+      pdfPath: pdfPath ?? current.pdfPath,
       updatedAt: Date.now(),
     };
-    try {
-      await writeMeta(tasks.map((task) => (task.id === id ? next : task)));
-    } catch (error) {
-      if (replacement) {
-        if (previous) await writePdf(id, previous);
-        else await removePdf(id);
-      }
-      throw error;
-    }
+    await writeMeta(tasks.map((task) => (task.id === id ? next : task)));
     return next;
   });
 }
 
-export async function deleteTask(id: string): Promise<void> {
+export async function deleteTask(id: string): Promise<TaskMeta> {
   if (!isTaskId(id)) throw new Error('Zadatak nije pronađen.');
-  await exclusive(async () => {
+  return exclusive(async () => {
     const tasks = await readTasks();
-    if (!tasks.some((task) => task.id === id)) {
-      throw new Error('Zadatak nije pronađen.');
-    }
+    const current = tasks.find((task) => task.id === id);
+    if (!current) throw new Error('Zadatak nije pronađen.');
     await writeMeta(tasks.filter((task) => task.id !== id));
     await removePdf(id);
+    return current;
   });
 }
 
-function prepareFile(bytes: Uint8Array, filename: string): {
-  bytes: Uint8Array;
-  filename: string;
-} {
-  if (bytes.byteLength === 0) throw new Error('PDF je obavezan.');
-  if (bytes.byteLength > MAX_TASK_BYTES) {
-    throw new Error('PDF može imati najviše 4 MB.');
-  }
-  if (!isPdf(bytes)) throw new Error('Dozvoljen je samo PDF.');
-  return { bytes, filename: pdfFilename(filename) };
+function requirePdfPath(path: string): string {
+  if (!isTaskPdfPath(path)) throw new Error('PDF nije ispravno sačuvan.');
+  return path;
+}
+
+function requireSize(size: number): number {
+  if (!Number.isFinite(size) || size <= 0) throw new Error('PDF je obavezan.');
+  if (size > MAX_TASK_BYTES) throw new Error('PDF može imati najviše 20 MB.');
+  return size;
 }
 
 async function writeMeta(tasks: TaskMeta[]): Promise<void> {

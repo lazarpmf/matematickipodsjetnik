@@ -1,6 +1,7 @@
 import { deleteTask, updateTask } from '@/lib/taskStore';
 import { adminOnlyResponse, isRequestAdmin } from '@/lib/requireAdmin';
-import { readPdfUpload, taskErrorResponse } from '@/lib/taskHttp';
+import { createClient } from '@/lib/supabaseServer';
+import { taskErrorResponse } from '@/lib/taskHttp';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,29 +13,21 @@ export async function PUT(request: Request, context: RouteContext) {
   const { id } = await context.params;
 
   try {
-    const contentType = request.headers.get('content-type') ?? '';
-    if (contentType.includes('application/json')) {
-      const body = (await request.json()) as {
-        title?: unknown;
-        code?: unknown;
-        isPublic?: unknown;
-      };
-      const task = await updateTask(id, {
-        title: String(body.title ?? ''),
-        code: String(body.code ?? ''),
-        isPublic: body.isPublic === true,
-      });
-      return Response.json({ task });
-    }
-
-    const form = await request.formData();
-    const upload = await readPdfUpload(form.get('file'));
+    const body = (await request.json()) as {
+      title?: unknown;
+      code?: unknown;
+      isPublic?: unknown;
+      pdfPath?: unknown;
+      filename?: unknown;
+      size?: unknown;
+    };
     const task = await updateTask(id, {
-      title: String(form.get('title') ?? ''),
-      code: String(form.get('code') ?? ''),
-      isPublic: form.get('isPublic') === 'true',
-      bytes: upload?.bytes,
-      filename: upload?.filename,
+      title: String(body.title ?? ''),
+      code: String(body.code ?? ''),
+      isPublic: body.isPublic === true,
+      pdfPath: typeof body.pdfPath === 'string' ? body.pdfPath : undefined,
+      filename: typeof body.filename === 'string' ? body.filename : undefined,
+      size: body.size === undefined ? undefined : Number(body.size),
     });
     return Response.json({ task });
   } catch (error) {
@@ -47,7 +40,15 @@ export async function DELETE(request: Request, context: RouteContext) {
   const { id } = await context.params;
 
   try {
-    await deleteTask(id);
+    const removed = await deleteTask(id);
+    if (removed.pdfPath) {
+      const header = request.headers.get('authorization') ?? '';
+      const token = header.toLowerCase().startsWith('bearer ')
+        ? header.slice(7).trim()
+        : undefined;
+      const supabase = await createClient(token);
+      await supabase.storage.from('lesson_pdfs').remove([removed.pdfPath]);
+    }
     return Response.json({ ok: true });
   } catch (error) {
     return taskErrorResponse(error);

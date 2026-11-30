@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabaseClient';
 import { isAdmin, signIn, signOut } from '@/lib/auth';
+import { deletePDF, uploadPDF } from '@/lib/storage';
+import { isPdfBytes, NOT_A_PDF_MESSAGE } from '@/lib/pdfBytes';
 import { MAX_TASK_BYTES } from '@/lib/taskRules';
 import Navbar from '../(components)/Navbar';
 import ConfirmDialog from '../(components)/ConfirmDialog';
@@ -117,9 +119,16 @@ export default function TasksClient() {
         setCodeError(body?.message || 'Pogrešan kod. Pokušaj ponovo.');
         return;
       }
-      const blob = await response.blob();
-      const taskTitle = decodeURIComponent(response.headers.get('x-task-title') || 'Zadatak');
-      showPdf(taskTitle, URL.createObjectURL(blob), true);
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = (await response.json()) as { title?: string; url?: string };
+        if (!data.url) throw new Error('PDF nije pronađen.');
+        showPdf(data.title || 'Zadatak', data.url, false);
+      } else {
+        const blob = await response.blob();
+        const taskTitle = decodeURIComponent(response.headers.get('x-task-title') || 'Zadatak');
+        showPdf(taskTitle, URL.createObjectURL(blob), true);
+      }
       setCode('');
     } catch {
       setCodeError('Zadatak trenutno nije dostupan.');
@@ -159,7 +168,7 @@ export default function TasksClient() {
     event.preventDefault();
     setFormError('');
     if (file && file.size > MAX_TASK_BYTES) {
-      setFormError('PDF može imati najviše 4 MB.');
+      setFormError('PDF može imati najviše 20 MB.');
       return;
     }
     if (!editing && !file) {
@@ -189,28 +198,36 @@ export default function TasksClient() {
   }
 
   async function createNew(headers: Record<string, string>) {
-    const form = new FormData();
-    form.set('title', title);
-    form.set('code', taskCode);
-    form.set('isPublic', String(isPublic));
-    if (file) form.set('file', file);
-    return fetch('/api/tasks', { method: 'POST', headers, body: form });
+    if (!file) throw new Error('PDF je obavezan.');
+    const uploaded = await uploadTaskPdf(file);
+    const response = await fetch('/api/tasks', {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title,
+        code: taskCode,
+        isPublic,
+        ...uploaded,
+      }),
+    });
+    if (!response.ok) await deletePDF(uploaded.pdfPath).catch(() => undefined);
+    return response;
   }
 
   async function saveExisting(id: string, headers: Record<string, string>) {
-    if (file) {
-      const form = new FormData();
-      form.set('title', title);
-      form.set('code', taskCode);
-      form.set('isPublic', String(isPublic));
-      form.set('file', file);
-      return fetch(`/api/tasks/${id}`, { method: 'PUT', headers, body: form });
-    }
-    return fetch(`/api/tasks/${id}`, {
+    const uploaded = file ? await uploadTaskPdf(file) : null;
+    const response = await fetch(`/api/tasks/${id}`, {
       method: 'PUT',
       headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ title, code: taskCode, isPublic }),
+      body: JSON.stringify({
+        title,
+        code: taskCode,
+        isPublic,
+        ...(uploaded ?? {}),
+      }),
     });
+    if (!response.ok && uploaded) await deletePDF(uploaded.pdfPath).catch(() => undefined);
+    return response;
   }
 
   async function togglePublic(task: TaskRow) {
@@ -390,11 +407,11 @@ export default function TasksClient() {
                   onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                   className="block w-full text-sm text-gray-700"
                 />
-                <p className="mt-1 text-xs text-gray-500">
-                  {editing
-                    ? 'Ako ne izabereš novi PDF, ostaje postojeći. Najviše 4 MB.'
-                    : 'Najviše 4 MB.'}
-                </p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {editing
+                      ? 'Ako ne izabereš novi PDF, ostaje postojeći. Najviše 20 MB.'
+                      : 'Pravi PDF, najviše 20 MB. Slika sa telefona ne može.'}
+                  </p>
               </div>
               {formError && <p className="text-sm text-red-600">{formError}</p>}
               <div className="flex gap-2">
@@ -494,6 +511,17 @@ export default function TasksClient() {
       )}
     </div>
   );
+}
+
+async function uploadTaskPdf(file: File): Promise<{
+  pdfPath: string;
+  filename: string;
+  size: number;
+}> {
+  const header = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+  if (!isPdfBytes(header)) throw new Error(NOT_A_PDF_MESSAGE);
+  const pdfPath = await uploadPDF(file, `tasks/${crypto.randomUUID()}.pdf`);
+  return { pdfPath, filename: file.name, size: file.size };
 }
 
 async function authHeaders(): Promise<Record<string, string>> {

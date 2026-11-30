@@ -1,4 +1,4 @@
-export const MAX_TASK_BYTES = 4 * 1024 * 1024;
+export const MAX_TASK_BYTES = 20 * 1024 * 1024;
 export const MAX_TASKS = 200;
 export const MAX_TITLE_LENGTH = 120;
 export const MAX_CODE_LENGTH = 40;
@@ -17,7 +17,15 @@ export type TaskMeta = {
   size: number;
   createdAt: number;
   updatedAt: number;
+  pdfPath?: string;
 };
+
+const TASK_PDF_PATH =
+  /^tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.pdf$/i;
+
+export function isTaskPdfPath(path: string): boolean {
+  return TASK_PDF_PATH.test(path);
+}
 
 export function isTaskId(id: string): boolean {
   return TASK_ID.test(id);

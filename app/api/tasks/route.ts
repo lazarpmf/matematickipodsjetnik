@@ -1,6 +1,6 @@
 import { createTask } from '@/lib/taskStore';
 import { adminOnlyResponse, isRequestAdmin } from '@/lib/requireAdmin';
-import { readPdfUpload, taskErrorResponse, taskListResponse } from '@/lib/taskHttp';
+import { taskErrorResponse, taskListResponse } from '@/lib/taskHttp';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,17 +18,21 @@ export async function POST(request: Request) {
   if (!(await isRequestAdmin(request))) return adminOnlyResponse();
 
   try {
-    const form = await request.formData();
-    const upload = await readPdfUpload(form.get('file'));
-    if (!upload) {
-      return Response.json({ message: 'PDF je obavezan.' }, { status: 400 });
-    }
+    const body = (await request.json()) as {
+      title?: unknown;
+      code?: unknown;
+      isPublic?: unknown;
+      pdfPath?: unknown;
+      filename?: unknown;
+      size?: unknown;
+    };
     const task = await createTask({
-      title: String(form.get('title') ?? ''),
-      code: String(form.get('code') ?? ''),
-      isPublic: form.get('isPublic') === 'true',
-      bytes: upload.bytes,
-      filename: upload.filename,
+      title: String(body.title ?? ''),
+      code: String(body.code ?? ''),
+      isPublic: body.isPublic === true,
+      pdfPath: String(body.pdfPath ?? ''),
+      filename: String(body.filename ?? 'zadatak.pdf'),
+      size: Number(body.size),
     });
     return Response.json({ task }, { status: 201 });
   } catch (error) {

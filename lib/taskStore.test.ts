@@ -4,19 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { findTaskByCode } from './taskRules';
-import {
-  createTask,
-  deleteTask,
-  readTaskFile,
-  readTasks,
-  updateTask,
-} from './taskStore';
+import { createTask, deleteTask, readTasks, updateTask } from './taskStore';
 
-const pdf = new Uint8Array([
-  0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a,
-]);
+const pdfPath = 'tasks/11111111-1111-4111-8111-111111111111.pdf';
 
-test('task store creates, opens by code, updates, and deletes', async () => {
+test('task store saves a pdf path, updates it, and deletes it', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'tasks-'));
   const previousDir = process.env.TASKS_DIR;
   const previousNetlify = process.env.NETLIFY;
@@ -28,12 +20,12 @@ test('task store creates, opens by code, updates, and deletes', async () => {
       title: 'Sabiranje',
       code: 'Zima 7',
       isPublic: false,
-      bytes: pdf,
+      pdfPath,
       filename: 'sabiranje.pdf',
+      size: 1200,
     });
-    assert.equal(created.isPublic, false);
+    assert.equal(created.pdfPath, pdfPath);
     assert.equal(findTaskByCode(await readTasks(), 'zima   7')?.id, created.id);
-    assert.deepEqual(await readTaskFile(created.id), pdf);
 
     await assert.rejects(
       () =>
@@ -41,8 +33,9 @@ test('task store creates, opens by code, updates, and deletes', async () => {
           title: 'Drugi',
           code: 'zima 7',
           isPublic: true,
-          bytes: pdf,
+          pdfPath: 'tasks/22222222-2222-4222-8222-222222222222.pdf',
           filename: 'drugi.pdf',
+          size: 10,
         }),
       /već postoji/,
     );
@@ -53,12 +46,12 @@ test('task store creates, opens by code, updates, and deletes', async () => {
       isPublic: true,
     });
     assert.equal(updated.title, 'Sabiranje do 20');
-    assert.equal(updated.isPublic, true);
+    assert.equal(updated.pdfPath, pdfPath);
     assert.equal((await readTasks())[0].code, 'Proljece');
 
-    await deleteTask(created.id);
+    const removed = await deleteTask(created.id);
+    assert.equal(removed.pdfPath, pdfPath);
     assert.deepEqual(await readTasks(), []);
-    assert.equal(await readTaskFile(created.id), null);
   } finally {
     if (previousDir === undefined) delete process.env.TASKS_DIR;
     else process.env.TASKS_DIR = previousDir;
@@ -68,16 +61,17 @@ test('task store creates, opens by code, updates, and deletes', async () => {
   }
 });
 
-test('task store rejects a file that is not a pdf', async () => {
+test('task store rejects a path outside the tasks folder', async () => {
   await assert.rejects(
     () =>
       createTask({
         title: 'Tekst',
         code: 'tekst',
         isPublic: false,
-        bytes: new Uint8Array([1, 2, 3, 4, 5]),
+        pdfPath: '1795430143864_IMG_5968.pdf',
         filename: 'tekst.pdf',
+        size: 10,
       }),
-    /samo PDF/,
+    /nije ispravno/,
   );
 });
