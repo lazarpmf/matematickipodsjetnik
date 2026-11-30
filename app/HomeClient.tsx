@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase } from '@/lib/supabaseClient';
-import { getCurrentUser, isAdmin, signIn } from '@/lib/auth';
+import { getCurrentUser, isAdmin, loginErrorMessage, signIn } from '@/lib/auth';
 import { logPageVisit } from './actions/metrics';
 import { getLessons, createLesson, updateLesson, deleteLesson, setLessonPinned } from './actions/lessons';
 import { decorateLesson, sortPresentedLessons } from '@/lib/lessonOrder';
@@ -83,8 +83,13 @@ export default function HomeClient({ initialLessons }: HomeClientProps) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(() => {
-      void checkAuth();
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      const user = session?.user ?? null;
+      if (!user) {
+        setIsAdminUser(false);
+        return;
+      }
+      void isAdmin(user.id).then(setIsAdminUser);
     });
 
     return () => subscription.unsubscribe();
@@ -175,14 +180,19 @@ export default function HomeClient({ initialLessons }: HomeClientProps) {
     setLoginError('');
 
     try {
-      await signIn(loginEmail, loginPassword);
+      const signedIn = await signIn(loginEmail, loginPassword);
+      const user = signedIn.user;
+      if (!user || !(await isAdmin(user.id))) {
+        setLoginError('Prijava je uspjela, ali ovaj nalog nije administrator.');
+        return;
+      }
       setShowLogin(false);
       setLoginEmail('');
       setLoginPassword('');
-      await checkAuth();
+      setIsAdminUser(true);
       await refreshLessons();
-    } catch (error: any) {
-      setLoginError(error.message || 'Login failed');
+    } catch (error: unknown) {
+      setLoginError(loginErrorMessage(error));
     }
   }
 

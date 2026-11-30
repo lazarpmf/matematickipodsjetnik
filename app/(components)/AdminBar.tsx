@@ -26,8 +26,14 @@ export default function AdminBar({ onLogin, onAddCard }: AdminBarProps) {
     // Listen for auth changes
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(() => {
-      checkAuth();
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      const user = session?.user ?? null;
+      setUser(user);
+      if (!user) {
+        setIsUserAdmin(false);
+        return;
+      }
+      void isAdmin(user.id).then(setIsUserAdmin);
     });
 
     return () => subscription.unsubscribe();
@@ -45,6 +51,8 @@ export default function AdminBar({ onLogin, onAddCard }: AdminBarProps) {
     if (currentUser) {
       const admin = await isAdmin(currentUser.id);
       setIsUserAdmin(admin);
+    } else {
+      setIsUserAdmin(false);
     }
   }
 

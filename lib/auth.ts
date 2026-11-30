@@ -19,10 +19,14 @@ export async function signOut() {
 }
 
 export async function getCurrentUser() {
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  return user;
+  try {
+    const { data } = await supabase.auth.getUser();
+    if (data.user) return data.user;
+  } catch {
+    // A stuck browser lock should not hide a session that is already saved.
+  }
+  const { data } = await supabase.auth.getSession();
+  return data.session?.user ?? null;
 }
 
 export async function isAdmin(userId: string): Promise<boolean> {
@@ -31,10 +35,21 @@ export async function isAdmin(userId: string): Promise<boolean> {
     .select('role')
     .eq('user_id', userId)
     .eq('role', 'admin')
-    .single();
+    .maybeSingle();
 
-  if (error || !data) return false;
+  if (error || data?.role !== 'admin') return false;
   return true;
+}
+
+export function loginErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  if (/invalid login credentials/i.test(message)) {
+    return 'Pogrešan email ili lozinka.';
+  }
+  if (/lock/i.test(message)) {
+    return 'Prijava je zapela. Osvježi stranicu i pokušaj ponovo.';
+  }
+  return message || 'Prijava nije uspjela.';
 }
 
 export async function changePassword(newPassword: string) {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabaseClient';
-import { isAdmin, signIn, signOut } from '@/lib/auth';
+import { isAdmin, loginErrorMessage, signIn, signOut } from '@/lib/auth';
 import { deletePDF, uploadPDF } from '@/lib/storage';
 import { isPdfBytes, NOT_A_PDF_MESSAGE } from '@/lib/pdfBytes';
 import { MAX_TASK_BYTES } from '@/lib/taskRules';
@@ -83,8 +83,19 @@ export default function TasksClient() {
       }
     })();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
-      void refreshAuth().then(() => loadTasks()).catch(() => undefined);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const user = session?.user ?? null;
+      if (!user) {
+        setIsAdminUser(false);
+        void loadTasks();
+        return;
+      }
+      void isAdmin(user.id)
+        .then((admin) => {
+          setIsAdminUser(admin);
+          return loadTasks();
+        })
+        .catch(() => undefined);
     });
     return () => {
       active = false;
@@ -279,14 +290,18 @@ export default function TasksClient() {
     event.preventDefault();
     setLoginError('');
     try {
-      await signIn(loginEmail, loginPassword);
+      const signedIn = await signIn(loginEmail, loginPassword);
+      if (!signedIn.user || !(await isAdmin(signedIn.user.id))) {
+        setLoginError('Prijava je uspjela, ali ovaj nalog nije administrator.');
+        return;
+      }
       setShowLogin(false);
       setLoginEmail('');
       setLoginPassword('');
-      await refreshAuth();
+      setIsAdminUser(true);
       await loadTasks();
     } catch (error) {
-      setLoginError(error instanceof Error ? error.message : 'Prijava nije uspjela.');
+      setLoginError(loginErrorMessage(error));
     }
   }
 
