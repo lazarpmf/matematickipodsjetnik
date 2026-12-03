@@ -288,6 +288,21 @@ export default function TasksClient() {
     }
   }
 
+  async function abandonTask(task: TaskRow) {
+    if (!task.pdfPath) return;
+    try {
+      await deletePDF(task.pdfPath);
+      if (keptPdfPath === task.pdfPath) resetForm();
+      await loadTasks();
+      setNotice({ message: 'Nedovršeni zadatak je odbačen.', type: 'success' });
+    } catch (error) {
+      setNotice({
+        message: error instanceof Error ? error.message : 'Zadatak nije odbačen.',
+        type: 'error',
+      });
+    }
+  }
+
   async function confirmDelete() {
     if (!deleting) return;
     try {
@@ -455,7 +470,7 @@ export default function TasksClient() {
               </div>
               {formError && <p className="text-sm text-red-600">{formError}</p>}
               <div className="flex gap-2">
-                {editing && (
+                {(editing || keptPdfPath) && (
                   <button type="button" onClick={resetForm} className="rounded border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
                     Poništi
                   </button>
@@ -486,9 +501,14 @@ export default function TasksClient() {
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {task.incomplete ? (
-                      <button type="button" onClick={() => beginFinish(task)} className="rounded bg-amber-500 px-3 py-1 text-xs font-medium text-white hover:bg-amber-600">
-                        Dovrši
-                      </button>
+                      <>
+                        <button type="button" onClick={() => beginFinish(task)} className="rounded bg-amber-500 px-3 py-1 text-xs font-medium text-white hover:bg-amber-600">
+                          Dovrši
+                        </button>
+                        <button type="button" onClick={() => void abandonTask(task)} className="rounded border border-gray-300 px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">
+                          Odustani
+                        </button>
+                      </>
                     ) : (
                       <>
                         <button type="button" onClick={() => togglePublic(task)} className="rounded border border-gray-300 px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">

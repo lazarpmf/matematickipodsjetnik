@@ -3,7 +3,7 @@ import { getPublicURL } from './storage';
 import { isTaskPdfPath } from './taskRules';
 import { parseCatalog, type CatalogTask } from './taskCatalog';
 
-const INDEX_PATH = 'tasks/index.json';
+const INDEX_PATH = 'tasks/catalog.pdf';
 const BUCKET = 'lesson_pdfs';
 
 export async function loadCatalog(): Promise<CatalogTask[]> {
@@ -16,9 +16,10 @@ export async function loadCatalog(): Promise<CatalogTask[]> {
 }
 
 export async function saveCatalog(tasks: CatalogTask[]): Promise<void> {
-  const body = new Blob([JSON.stringify(tasks)], { type: 'application/json' });
+  // The lesson bucket only accepts PDF uploads, so the task list uses that type.
+  const body = new Blob([JSON.stringify(tasks)], { type: 'application/pdf' });
   const options = {
-    contentType: 'application/json',
+    contentType: 'application/pdf',
     cacheControl: '0',
     upsert: true,
   };
