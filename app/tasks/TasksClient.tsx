@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabaseClient';
 import { isAdmin, loginErrorMessage, signIn, signOut } from '@/lib/auth';
-import { deletePDF, uploadPDF } from '@/lib/storage';
+import { deletePDF, getPublicURL, uploadPDF } from '@/lib/storage';
 import { isPdfBytes, NOT_A_PDF_MESSAGE } from '@/lib/pdfBytes';
-import { MAX_TASK_BYTES } from '@/lib/taskRules';
+import { addCatalogTask, changeCatalogTask } from '@/lib/taskCatalog';
+import { listTaskPdfs, loadCatalog, saveCatalog } from '@/lib/taskCatalogStore';
+import { MAX_TASK_BYTES, normalizeTaskCode } from '@/lib/taskRules';
 import Navbar from '../(components)/Navbar';
 import ConfirmDialog from '../(components)/ConfirmDialog';
 import Notification from '../(components)/Notification';
@@ -54,11 +56,27 @@ export default function TasksClient() {
   const [keptSize, setKeptSize] = useState(0);
 
   const loadTasks = useCallback(async () => {
-    const headers = await authHeaders();
-    const response = await fetch('/api/tasks', { headers, cache: 'no-store' });
-    const body = (await response.json()) as { tasks?: TaskRow[]; message?: string };
-    if (!response.ok) throw new Error(body.message || 'Zadaci nisu učitani.');
-    setTasks(body.tasks ?? []);
+    const catalog = await loadCatalog();
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) {
+      setTasks(catalog);
+      return;
+    }
+    const files = await listTaskPdfs();
+    const known = new Set(catalog.map((task) => task.pdfPath));
+    const unfinished: TaskRow[] = files
+      .filter((file) => !known.has(file.pdfPath))
+      .map((file) => ({
+        id: file.pdfPath.slice('tasks/'.length, -'.pdf'.length),
+        title: 'Nedovršen zadatak',
+        code: '',
+        isPublic: false,
+        filename: 'zadatak.pdf',
+        size: file.size,
+        pdfPath: file.pdfPath,
+        incomplete: true,
+      }));
+    setTasks([...unfinished, ...catalog]);
   }, []);
 
   const refreshAuth = useCallback(async () => {
@@ -114,7 +132,7 @@ export default function TasksClient() {
     };
   }, [pdf]);
 
-  const strips = isAdminUser ? tasks.filter((task) => task.isPublic) : tasks;
+  const strips = tasks.filter((task) => task.isPublic && !task.incomplete);
 
   async function openByCode(event: React.FormEvent) {
     event.preventDefault();
@@ -125,26 +143,17 @@ export default function TasksClient() {
     }
     setOpening(true);
     try {
-      const response = await fetch('/api/tasks/open', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code }),
-      });
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as { message?: string } | null;
-        setCodeError(body?.message || 'Pogrešan kod. Pokušaj ponovo.');
+      const match = tasks.find(
+        (task) =>
+          !task.incomplete &&
+          normalizeTaskCode(task.code || '') === normalizeTaskCode(code) &&
+          task.pdfPath,
+      );
+      if (!match?.pdfPath) {
+        setCodeError('Pogrešan kod. Pokušaj ponovo.');
         return;
       }
-      const contentType = response.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        const data = (await response.json()) as { title?: string; url?: string };
-        if (!data.url) throw new Error('PDF nije pronađen.');
-        showPdf(data.title || 'Zadatak', data.url, false);
-      } else {
-        const blob = await response.blob();
-        const taskTitle = decodeURIComponent(response.headers.get('x-task-title') || 'Zadatak');
-        showPdf(taskTitle, URL.createObjectURL(blob), true);
-      }
+      showPdf(match.title, getPublicURL(match.pdfPath), false);
       setCode('');
     } catch {
       setCodeError('Zadatak trenutno nije dostupan.');
@@ -210,12 +219,8 @@ export default function TasksClient() {
 
     setSaving(true);
     try {
-      const headers = await authHeaders();
-      const response = editing
-        ? await saveExisting(editing.id, headers)
-        : await createNew(headers);
-      const body = (await response.json().catch(() => null)) as { message?: string } | null;
-      if (!response.ok) throw new Error(body?.message || 'Zadatak nije sačuvan.');
+      if (editing) await saveExisting(editing.id);
+      else await createNew();
       resetForm();
       await loadTasks();
       setNotice({
@@ -229,57 +234,51 @@ export default function TasksClient() {
     }
   }
 
-  async function createNew(headers: Record<string, string>) {
+  async function createNew() {
     const uploaded = file
       ? await uploadTaskPdf(file)
       : keptPdfPath
         ? { pdfPath: keptPdfPath, filename: 'zadatak.pdf', size: keptSize || 1 }
         : null;
     if (!uploaded) throw new Error('PDF je obavezan.');
-    const response = await fetch('/api/tasks', {
-      method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({
+    try {
+      const next = addCatalogTask(await loadCatalog(), {
         title,
         code: taskCode,
         isPublic,
         ...uploaded,
-      }),
-    });
-    if (!response.ok) await deletePDF(uploaded.pdfPath).catch(() => undefined);
-    return response;
+      });
+      await saveCatalog(next);
+    } catch (error) {
+      if (file) await deletePDF(uploaded.pdfPath).catch(() => undefined);
+      throw error;
+    }
   }
 
-  async function saveExisting(id: string, headers: Record<string, string>) {
+  async function saveExisting(id: string) {
     const uploaded = file ? await uploadTaskPdf(file) : null;
-    const response = await fetch(`/api/tasks/${id}`, {
-      method: 'PUT',
-      headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({
+    try {
+      const next = changeCatalogTask(await loadCatalog(), id, {
         title,
         code: taskCode,
         isPublic,
         ...(uploaded ?? {}),
-      }),
-    });
-    if (!response.ok && uploaded) await deletePDF(uploaded.pdfPath).catch(() => undefined);
-    return response;
+      });
+      await saveCatalog(next);
+    } catch (error) {
+      if (uploaded) await deletePDF(uploaded.pdfPath).catch(() => undefined);
+      throw error;
+    }
   }
 
   async function togglePublic(task: TaskRow) {
     try {
-      const headers = await authHeaders();
-      const response = await fetch(`/api/tasks/${task.id}`, {
-        method: 'PUT',
-        headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          title: task.title,
-          code: task.code,
-          isPublic: !task.isPublic,
-        }),
+      const next = changeCatalogTask(await loadCatalog(), task.id, {
+        title: task.title,
+        code: task.code || '',
+        isPublic: !task.isPublic,
       });
-      const body = (await response.json().catch(() => null)) as { message?: string } | null;
-      if (!response.ok) throw new Error(body?.message || 'Zadatak nije sačuvan.');
+      await saveCatalog(next);
       await loadTasks();
     } catch (error) {
       setNotice({
@@ -292,13 +291,10 @@ export default function TasksClient() {
   async function confirmDelete() {
     if (!deleting) return;
     try {
-      const headers = await authHeaders();
-      const response = await fetch(`/api/tasks/${deleting.id}`, {
-        method: 'DELETE',
-        headers,
-      });
-      const body = (await response.json().catch(() => null)) as { message?: string } | null;
-      if (!response.ok) throw new Error(body?.message || 'Zadatak nije obrisan.');
+      const catalog = await loadCatalog();
+      const current = catalog.find((task) => task.id === deleting.id);
+      await saveCatalog(catalog.filter((task) => task.id !== deleting.id));
+      if (current?.pdfPath) await deletePDF(current.pdfPath).catch(() => undefined);
       if (editing?.id === deleting.id) resetForm();
       setDeleting(null);
       await loadTasks();
@@ -383,7 +379,9 @@ export default function TasksClient() {
                 <li key={task.id}>
                   <button
                     type="button"
-                    onClick={() => showPdf(task.title, `/api/tasks/${task.id}/file`, false)}
+                    onClick={() =>
+                      task.pdfPath && showPdf(task.title, getPublicURL(task.pdfPath), false)
+                    }
                     className="flex w-full items-center justify-between gap-3 rounded-r-lg border border-gray-200 border-l-4 border-l-blue-600 bg-white px-4 py-3 text-left shadow-sm transition hover:bg-blue-50"
                   >
                     <span className="font-medium text-gray-900">{task.title}</span>
@@ -576,10 +574,4 @@ async function uploadTaskPdf(file: File): Promise<{
   if (!isPdfBytes(header)) throw new Error(NOT_A_PDF_MESSAGE);
   const pdfPath = await uploadPDF(file, `tasks/${crypto.randomUUID()}.pdf`);
   return { pdfPath, filename: file.name, size: file.size };
-}
-
-async function authHeaders(): Promise<Record<string, string>> {
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session?.access_token) return {};
-  return { Authorization: `Bearer ${session.access_token}` };
 }
